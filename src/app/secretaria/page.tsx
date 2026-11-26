@@ -8,6 +8,7 @@ import { ProfileSection } from '@/components/dashboard/ProfileSection';
 import { EditProfileModal } from '@/components/dashboard/EditProfileModal';
 import { OrphanAlertBanner } from '@/components/dashboard/OrphanAlertBanner';
 import { DepositReceiptsBanner } from '@/components/dashboard/DepositReceiptsBanner';
+import { ClientCancellationsBanner } from '@/components/dashboard/ClientCancellationsBanner';
 import { Toaster } from 'sonner';
 
 export default function SecretariaPage() {
@@ -65,6 +66,7 @@ export default function SecretariaPage() {
                     />
                 </div>
 
+                <ClientCancellationsBanner />
                 <DepositReceiptsBanner />
                 <OrphanAlertBanner />
 

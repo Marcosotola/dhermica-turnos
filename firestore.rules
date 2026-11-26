@@ -250,6 +250,12 @@ service cloud.firestore {
       allow read, update: if isStaff();
     }
 
+    // Clientes que cancelaron su turno desde la app: los guarda el servidor (/api/avisos),
+    // la secretaria y el admin los ven en el panel y los marcan como vistos
+    match /clientCancellations/{appointmentId} {
+      allow read, update: if isStaff();
+    }
+
     // ------------------------------------------------------------------
     // Cualquier otra colección (turnos legacy: turnosLuciana, turnosGisela, etc.)
     // queda solo para el equipo. Las colecciones con regla propia se excluyen acá
@@ -260,7 +266,7 @@ service cloud.firestore {
         'treatments', 'treatment_categories', 'products', 'impact_gallery', 'community_posts',
         'promotions', 'users', 'professionals', 'appointments', 'aparato_sessions',
         'pendingBookings', 'clientCredits', 'giftCards', 'egresos', 'sales', 'rentals',
-        'attendances', 'cash_counts', 'notifications', 'depositReceipts'
+        'attendances', 'cash_counts', 'notifications', 'depositReceipts', 'clientCancellations'
       ]);
     }
   }

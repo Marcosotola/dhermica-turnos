@@ -45,6 +45,7 @@ import { useNotifications } from '@/lib/hooks/useNotifications';
 import { ProfileSection } from '@/components/dashboard/ProfileSection';
 import { OrphanAlertBanner } from '@/components/dashboard/OrphanAlertBanner';
 import { DepositReceiptsBanner } from '@/components/dashboard/DepositReceiptsBanner';
+import { ClientCancellationsBanner } from '@/components/dashboard/ClientCancellationsBanner';
 import { NotificationPermissionModal } from '@/components/pwa/NotificationPermissionModal';
 
 export default function DashboardPage() {
@@ -175,6 +176,7 @@ export default function DashboardPage() {
                     </div>
                 </Link>
 
+                {role === 'admin' && <ClientCancellationsBanner />}
                 {role === 'admin' && <DepositReceiptsBanner />}
                 {(role === 'admin' || role === 'professional') && <OrphanAlertBanner />}
 
