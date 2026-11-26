@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { cancelAppointment } from '@/lib/firebase/appointments';
 import { createClientCredit } from '@/lib/firebase/clientCredits';
 import { Appointment } from '@/lib/types/appointment';
+import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
 
 interface Props {
     appointment: Appointment;
@@ -14,7 +15,21 @@ interface Props {
     onCancelled: () => void;
 }
 
-const HOURS_THRESHOLD = 24;
+const HOURS_THRESHOLD = CANCELLATION_HOURS;
+
+// Fecha y hora límite para cancelar sin perder la seña (ej: "lunes 30/11 a las 16:00 hs")
+function deadlineText(date: string, time: string): string {
+    const [year, month, day] = date.split('-').map(Number);
+    const [h, m] = time.split(':').map(Number);
+    const d = new Date(year, month - 1, day, h, m);
+    d.setHours(d.getHours() - HOURS_THRESHOLD);
+    const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return `${dias[d.getDay()]} ${dd}/${mm} a las ${hh}:${mi} hs`;
+}
 
 function hoursUntilAppointment(date: string, time: string): number {
     // new Date('YYYY-MM-DD') se interpreta en UTC: en Argentina (UTC-3) cae el día anterior a
@@ -54,15 +69,17 @@ export function ClientCancelButton({ appointment, clientId, clientName, onCancel
                     sourceAppointmentDate: appointment.date,
                     sourceTreatmentName: appointment.treatment,
                     notes: keepDeposit
-                        ? 'Cancelación con más de 24 horas de anticipación. Seña disponible como crédito.'
-                        : 'Cancelación con menos de 24 horas de anticipación. Seña perdida.',
+                        ? `Cancelada por el cliente con más de ${HOURS_THRESHOLD} horas de anticipación. Seña disponible como crédito.`
+                        : `Cancelada por el cliente con menos de ${HOURS_THRESHOLD} horas de anticipación. Seña perdida.`,
                 });
             }
 
             toast.success(
-                keepDeposit
+                depositPaid === 0
+                    ? 'Turno cancelado.'
+                    : keepDeposit
                     ? 'Turno cancelado. Tu seña quedó como crédito para usar en otro turno.'
-                    : 'Turno cancelado. La seña no puede devolverse por cancelar con menos de 24 horas.',
+                    : `Turno cancelado. La seña no puede devolverse por cancelar con menos de ${HOURS_THRESHOLD} horas.`,
                 { duration: 6000 }
             );
             onCancelled();
@@ -77,12 +94,19 @@ export function ClientCancelButton({ appointment, clientId, clientName, onCancel
 
     if (!confirming) {
         return (
-            <button
-                onClick={() => setConfirming(true)}
-                className="mt-2 text-[11px] text-red-400 hover:text-red-600 font-bold flex items-center gap-1 transition-colors"
-            >
-                <XCircle className="w-3.5 h-3.5" /> Cancelar turno
-            </button>
+            <div className="mt-2">
+                <button
+                    onClick={() => setConfirming(true)}
+                    className="text-[11px] text-red-400 hover:text-red-600 font-bold flex items-center gap-1 transition-colors"
+                >
+                    <XCircle className="w-3.5 h-3.5" /> Cancelar turno
+                </button>
+                <p className="mt-1 text-[10px] text-gray-400">
+                    {keepDeposit
+                        ? `Podés cancelar sin perder la seña hasta el ${deadlineText(appointment.date, appointment.time)} (${HOURS_THRESHOLD} h antes).`
+                        : `Ya pasó el plazo para cancelar sin perder la seña (${HOURS_THRESHOLD} h antes del turno).`}
+                </p>
+            </div>
         );
     }
 
@@ -94,9 +118,9 @@ export function ClientCancelButton({ appointment, clientId, clientName, onCancel
                     <p className="font-bold">¿Confirmás la cancelación?</p>
                     {depositPaid > 0 ? (
                         keepDeposit ? (
-                            <p>Cancelás con más de 24 horas de anticipación. Tu seña de <strong>${depositPaid.toLocaleString('es-AR')}</strong> quedará como <strong>crédito a tu favor</strong> para usar en otro turno.</p>
+                            <p>Cancelás con más de {HOURS_THRESHOLD} horas de anticipación. Tu seña de <strong>${depositPaid.toLocaleString('es-AR')}</strong> quedará como <strong>crédito a tu favor</strong> para usar en otro turno.</p>
                         ) : (
-                            <p>Cancelás con <strong>menos de 24 horas</strong>. La seña de <strong>${depositPaid.toLocaleString('es-AR')}</strong> <strong>se pierde</strong> según la política de cancelación.</p>
+                            <p>Cancelás con <strong>menos de {HOURS_THRESHOLD} horas</strong>. La seña de <strong>${depositPaid.toLocaleString('es-AR')}</strong> <strong>se pierde</strong> según la política de cancelación.</p>
                         )
                     ) : (
                         <p>El turno será cancelado.</p>

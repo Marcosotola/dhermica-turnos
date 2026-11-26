@@ -10,6 +10,7 @@ import { getPendingBookingById } from '@/lib/firebase/pendingBookings';
 import { PendingBooking } from '@/lib/types/pendingBooking';
 import { formatArgentineCurrency } from '@/lib/utils/currency';
 import { initMercadoPago, Wallet } from '@mercadopago/sdk-react';
+import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
 
 export default function PagoPage() {
     const { user, profile, loading } = useAuth();
@@ -218,8 +219,9 @@ export default function PagoPage() {
                 {/* Política de cancelación */}
                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-700 space-y-1">
                     <p className="font-bold">Política de cancelación</p>
-                    <p>• Si cancelás con <strong>más de 24 horas</strong> de anticipación, la seña queda como crédito a tu favor.</p>
-                    <p>• Si cancelás con <strong>menos de 24 horas</strong>, la seña se pierde.</p>
+                    <p>• Podés cancelar hasta <strong>{CANCELLATION_HOURS} horas antes</strong> del turno: la seña queda como crédito a tu favor.</p>
+                    <p>• Si cancelás con <strong>menos de {CANCELLATION_HOURS} horas</strong>, la seña se pierde.</p>
+                    <p>• El turno no se cancela solo: si no podés venir, avisanos.</p>
                 </div>
 
                 {/* Campo de email de MercadoPago (solo si hay que pagar algo) */}

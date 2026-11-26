@@ -8,6 +8,7 @@ import { Button } from '../ui/Button';
 import { Treatment, TreatmentCategory, TreatmentPrice, CancellationPolicy, DEFAULT_TREATMENT_CATEGORIES } from '@/lib/types/treatment';
 import { Plus, Trash2, Clock, Banknote } from 'lucide-react';
 import { toast } from 'sonner';
+import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
 
 interface TreatmentFormProps {
     isOpen: boolean;
@@ -418,7 +419,7 @@ export function TreatmentForm({ isOpen, onClose, onSubmit, treatment, categories
                                 onChange={e => setFormData(prev => ({
                                     ...prev,
                                     cancellationPolicy: e.target.checked
-                                        ? { hoursBeforeToCancel: 24, forfeitDeposit: true }
+                                        ? { hoursBeforeToCancel: CANCELLATION_HOURS, forfeitDeposit: true }
                                         : undefined,
                                 }))}
                                 className="accent-amber-500 w-4 h-4"

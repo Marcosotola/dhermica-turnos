@@ -4,6 +4,7 @@ import { adminDb } from '@/lib/firebase/admin';
 import { findAvailableBookingOptions, assignBestProfessional, TreatmentGroup } from '@/lib/utils/bookingSlots';
 import { createPendingBookingAdmin } from '@/lib/firebase/pendingBookingsAdmin';
 import { getAuthenticatedUser } from '@/lib/firebase/serverAuth';
+import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -86,7 +87,7 @@ CRÉDITOS A FAVOR — MUY IMPORTANTE:
 - Si no tiene, no lo menciones.
 - El paso de consultar crédito es OBLIGATORIO y va ANTES de preguntar por gift cards. No lo saltees NUNCA.
 
-IMPORTANTE SOBRE LA SEÑA: Explicá siempre que la seña garantiza el turno. Si cancela con más de 24 horas de anticipación, la seña queda como crédito. Si cancela con menos de 24 horas, la seña se pierde.`;
+IMPORTANTE SOBRE LA SEÑA: Explicá siempre que la seña garantiza el turno. Puede cancelar hasta ${CANCELLATION_HOURS} horas antes del turno y la seña queda como crédito. Si cancela con menos de ${CANCELLATION_HOURS} horas, la seña se pierde. El turno no se cancela solo: si no puede venir, tiene que avisar.`;
 }
 
 // ── Herramientas disponibles para Gemini ────────────────────────────────────
