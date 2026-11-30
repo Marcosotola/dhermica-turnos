@@ -62,12 +62,6 @@ service cloud.firestore {
       return professionalDoc(profId).data.get('canManageOwnAppointments', false) == true;
     }
 
-    // El turno pertenece al cliente logueado (por ID, o por nombre en turnos cargados sin ID)
-    function isMyAppointment(data) {
-      return data.get('clientId', '') == request.auth.uid
-        || (data.get('clientName', '') != '' && data.get('clientName', '') == myProfile().get('fullName', ''));
-    }
-
     // ------------------------------------------------------------------
     // Contenido público (landing)
     // ------------------------------------------------------------------
@@ -171,12 +165,8 @@ service cloud.firestore {
               canManageOwnAppointments(resource.data.professionalId)
               // ...sin permiso: solo precio y notas (pantalla "Mis Turnos")
               || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['price', 'notes', 'updatedAt'])
-            ))
-        // El cliente solo puede cancelar su propio turno
-        || (signedIn()
-            && isMyAppointment(resource.data)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
-            && request.resource.data.status == 'cancelled');
+            ));
+        // El cliente no modifica turnos: para cancelar se comunica con Dhermica por WhatsApp o teléfono
     }
 
     match /aparato_sessions/{sessionId} {
@@ -195,16 +185,8 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /clientCredits/{creditId} {
       allow read: if signedIn();
-      // El cliente solo puede generar el crédito de la seña de un turno propio ya cancelado
-      allow create: if isTeam()
-        || (signedIn()
-            && request.resource.data.clientId == request.auth.uid
-            && request.resource.data.reason == 'cancelled_appointment'
-            && request.resource.data.status in ['available', 'forfeited']
-            && request.resource.data.amount is number
-            && request.resource.data.amount > 0
-            && isMyAppointment(get(/databases/$(database)/documents/appointments/$(request.resource.data.sourceAppointmentId)).data)
-            && get(/databases/$(database)/documents/appointments/$(request.resource.data.sourceAppointmentId)).data.status == 'cancelled');
+      // Solo el equipo genera créditos (el cliente ya no cancela sus turnos desde la app)
+      allow create: if isTeam();
       allow update, delete: if isTeam();
     }
 

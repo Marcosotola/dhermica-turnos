@@ -29,7 +29,7 @@ import { ClientLedger } from '@/components/clients/ClientLedger';
 import { GiftCard } from '@/lib/types/giftCard';
 import { getGiftCardsByRecipient } from '@/lib/firebase/giftCards';
 import { getClientLedgerSummary } from '@/lib/utils/clientLedger';
-import { ClientCancelButton } from '@/components/appointments/ClientCancelButton';
+import { ClientCancelContact } from '@/components/appointments/ClientCancelContact';
 import { CalendarPlus } from 'lucide-react';
 
 export default function MisTurnosPage() {
@@ -307,17 +307,11 @@ export default function MisTurnosPage() {
                                                     {apt.notes && (
                                                         <p className="mt-2 pt-2 border-t border-gray-100 text-[11px] italic text-gray-400">"{apt.notes}"</p>
                                                     )}
-                                                    {/* Botón de cancelación: solo para turnos pendientes futuros */}
+                                                    {/* Cancelar o reprogramar: el cliente se comunica con Dhermica (solo turnos pendientes futuros) */}
                                                     {(status === 'pending') && apt.date >= today && (
-                                                        <ClientCancelButton
+                                                        <ClientCancelContact
                                                             appointment={apt}
-                                                            clientId={user!.uid}
                                                             clientName={profile!.fullName}
-                                                            onCancelled={() => {
-                                                                setAppointments(prev =>
-                                                                    prev.map(a => a.id === apt.id ? { ...a, status: 'cancelled' } : a)
-                                                                );
-                                                            }}
                                                         />
                                                     )}
                                                 </div>

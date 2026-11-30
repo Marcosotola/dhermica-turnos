@@ -11,6 +11,7 @@ import { PendingBooking } from '@/lib/types/pendingBooking';
 import { formatArgentineCurrency } from '@/lib/utils/currency';
 import { initMercadoPago, Wallet } from '@mercadopago/sdk-react';
 import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
+import { DHERMICA_PHONE_DISPLAY } from '@/lib/constants/contact';
 
 export default function PagoPage() {
     const { user, profile, loading } = useAuth();
@@ -219,8 +220,9 @@ export default function PagoPage() {
                 {/* Política de cancelación */}
                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-700 space-y-1">
                     <p className="font-bold">Política de cancelación</p>
-                    <p>• Podés cancelar hasta <strong>{CANCELLATION_HOURS} horas antes</strong> del turno: la seña queda como crédito a tu favor.</p>
-                    <p>• Si cancelás con <strong>menos de {CANCELLATION_HOURS} horas</strong>, la seña se pierde.</p>
+                    <p>• Para cancelar o reprogramar, comunicate con nosotros por <strong>WhatsApp o teléfono ({DHERMICA_PHONE_DISPLAY})</strong>.</p>
+                    <p>• Si avisás hasta <strong>{CANCELLATION_HOURS} horas antes</strong> del turno, la seña queda como crédito a tu favor.</p>
+                    <p>• Si avisás con <strong>menos de {CANCELLATION_HOURS} horas</strong>, la seña se pierde.</p>
                     <p>• El turno no se cancela solo: si no podés venir, avisanos.</p>
                 </div>
 

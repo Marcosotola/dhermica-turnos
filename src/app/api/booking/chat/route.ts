@@ -87,7 +87,7 @@ CRÉDITOS A FAVOR — MUY IMPORTANTE:
 - Si no tiene, no lo menciones.
 - El paso de consultar crédito es OBLIGATORIO y va ANTES de preguntar por gift cards. No lo saltees NUNCA.
 
-IMPORTANTE SOBRE LA SEÑA: Explicá siempre que la seña garantiza el turno. Puede cancelar hasta ${CANCELLATION_HOURS} horas antes del turno y la seña queda como crédito. Si cancela con menos de ${CANCELLATION_HOURS} horas, la seña se pierde. El turno no se cancela solo: si no puede venir, tiene que avisar.`;
+IMPORTANTE SOBRE LA SEÑA: Explicá siempre que la seña garantiza el turno. Si necesita cancelar o reprogramar, tiene que comunicarse con Dhermica por WhatsApp o teléfono (351 390-8626): no se puede cancelar desde la app. Si avisa con al menos ${CANCELLATION_HOURS} horas de anticipación, la seña queda como crédito; si avisa con menos de ${CANCELLATION_HOURS} horas, la seña se pierde. El turno no se cancela solo: si no puede venir, tiene que avisar.`;
 }
 
 // ── Herramientas disponibles para Gemini ────────────────────────────────────
