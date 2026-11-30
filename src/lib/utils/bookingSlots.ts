@@ -4,7 +4,8 @@ import { WORKING_HOURS } from '../types/appointment';
 import { timeToDecimal, decimalToTime, getDayOfWeek } from './time';
 
 const MAX_SEARCH_DAYS = 90;
-const MAX_RESULTS = 5;
+const MAX_PER_DAY = 3;   // horarios ofrecidos por día (repartidos en la jornada)
+const MAX_RESULTS = 12;  // ≈ 4 días con lugar
 const GAP_BETWEEN_TREATMENTS_MIN = 15; // margen entre tratamientos de distintos profesionales
 
 export interface SlotCandidate {
@@ -72,65 +73,119 @@ function getProfessionalWorkWindow(
     };
 }
 
+type Block = { startDecimal: number; endDecimal: number };
+
+/**
+ * Caché de una búsqueda. Antes cada (profesional × día) hacía su propia consulta de turnos
+ * y volvía a leer TODA la colección pendingBookings: una búsqueda repartida en varios días
+ * tardaba de 20 s a más de 3 min. Con la caché se lee una vez por día y una vez en total.
+ */
+export interface SlotSearchCache {
+    pendingSlots?: Promise<Array<{ professionalId: string; date: string; time: string; durationMinutes: number }>>;
+    aptsByDate: Map<string, Promise<Array<{ professionalId: string; time: string; duration: number }>>>;
+    times: Map<string, Promise<string[]>>;
+}
+
+export function createSlotSearchCache(): SlotSearchCache {
+    return { aptsByDate: new Map(), times: new Map() };
+}
+
+function loadPendingSlots(cache: SlotSearchCache) {
+    if (!cache.pendingSlots) {
+        cache.pendingSlots = adminDb
+            .collection('pendingBookings')
+            .where('status', 'in', ['pending_payment', 'confirmed'])
+            .get()
+            .then(snap => {
+                const now = new Date();
+                const today = todayInBusinessTz();
+                const out: Array<{ professionalId: string; date: string; time: string; durationMinutes: number }> = [];
+                snap.docs.forEach(d => {
+                    const data = d.data();
+                    // Una reserva pending_payment vencida no debe seguir bloqueando el horario —
+                    // el cliente abandonó el checkout de MercadoPago sin pagar.
+                    if (data.status === 'pending_payment' && data.expiresAt?.toDate?.() < now) return;
+                    for (const slot of (data.slots || []) as any[]) {
+                        if (!slot?.date || slot.date < today) continue;
+                        out.push({
+                            professionalId: slot.professionalId,
+                            date: slot.date,
+                            time: slot.time,
+                            durationMinutes: slot.durationMinutes || 60,
+                        });
+                    }
+                });
+                return out;
+            });
+    }
+    return cache.pendingSlots;
+}
+
+function loadAppointmentsOfDay(cache: SlotSearchCache, date: string) {
+    let p = cache.aptsByDate.get(date);
+    if (!p) {
+        p = adminDb
+            .collection('appointments')
+            .where('date', '==', date)
+            .get()
+            .then(snap => snap.docs
+                .map(d => d.data())
+                .filter(a => a.status !== 'cancelled')
+                .map(a => ({ professionalId: a.professionalId, time: a.time, duration: a.duration || 1 })));
+        cache.aptsByDate.set(date, p);
+    }
+    return p;
+}
+
 /** Obtiene turnos ocupados de un profesional en una fecha (appointments + pendingBookings) */
 async function getOccupiedBlocks(
     professionalId: string,
-    date: string
-): Promise<Array<{ startDecimal: number; endDecimal: number }>> {
-    const blocks: Array<{ startDecimal: number; endDecimal: number }> = [];
-
-    // Turnos confirmados
-    const aptsSnap = await adminDb
-        .collection('appointments')
-        .where('professionalId', '==', professionalId)
-        .where('date', '==', date)
-        .get();
-
-    aptsSnap.docs.forEach(d => {
-        const data = d.data();
-        if (data.status === 'cancelled') return;
-        const start = timeToDecimal(data.time);
-        const end = start + (data.duration || 1);
-        blocks.push({ startDecimal: start, endDecimal: end });
-    });
-
-    // Reservas pendientes de pago (bloquean el slot hasta que expiren)
-    const pending = await adminDb
-        .collection('pendingBookings')
-        .where('status', 'in', ['pending_payment', 'confirmed'])
-        .get();
-
-    const now = new Date();
-    pending.docs.forEach(d => {
-        const data = d.data();
-        // Una reserva pending_payment vencida no debe seguir bloqueando el horario —
-        // el cliente abandonó el checkout de MercadoPago sin pagar.
-        if (data.status === 'pending_payment' && data.expiresAt?.toDate?.() < now) return;
-
-        const slots: any[] = data.slots || [];
-        slots.forEach(slot => {
-            if (slot.professionalId === professionalId && slot.date === date) {
-                const start = timeToDecimal(slot.time);
-                const end = start + slot.durationMinutes / 60;
-                blocks.push({ startDecimal: start, endDecimal: end });
-            }
-        });
-    });
-
+    date: string,
+    cache: SlotSearchCache
+): Promise<Block[]> {
+    const [apts, pending] = await Promise.all([loadAppointmentsOfDay(cache, date), loadPendingSlots(cache)]);
+    const blocks: Block[] = [];
+    for (const a of apts) {
+        if (a.professionalId !== professionalId || !a.time) continue;
+        const start = timeToDecimal(a.time);
+        blocks.push({ startDecimal: start, endDecimal: start + a.duration });
+    }
+    // Reservas pendientes de pago / confirmadas (bloquean el slot hasta que expiren)
+    for (const s of pending) {
+        if (s.professionalId !== professionalId || s.date !== date || !s.time) continue;
+        const start = timeToDecimal(s.time);
+        blocks.push({ startDecimal: start, endDecimal: start + s.durationMinutes / 60 });
+    }
     return blocks;
 }
 
 /** Devuelve los horarios de inicio disponibles para un profesional en un día dado */
-async function getAvailableStartTimes(
+function getAvailableStartTimes(
     prof: Professional,
     date: string,
-    durationMinutes: number
+    durationMinutes: number,
+    cache: SlotSearchCache
+): Promise<string[]> {
+    const key = `${prof.id}|${date}|${durationMinutes}`;
+    let p = cache.times.get(key);
+    if (!p) {
+        p = computeAvailableStartTimes(prof, date, durationMinutes, cache);
+        cache.times.set(key, p);
+    }
+    return p;
+}
+
+async function computeAvailableStartTimes(
+    prof: Professional,
+    date: string,
+    durationMinutes: number,
+    cache: SlotSearchCache
 ): Promise<string[]> {
     const window = getProfessionalWorkWindow(prof, date);
     if (!window) return [];
 
     const durationDecimal = durationMinutes / 60;
-    const occupied = await getOccupiedBlocks(prof.id, date);
+    const occupied = await getOccupiedBlocks(prof.id, date, cache);
 
     const windowStart = timeToDecimal(window.start);
     const windowEnd = timeToDecimal(window.end);
@@ -184,12 +239,19 @@ async function buildCandidateDates(
             const requiereAparato: string | undefined = treatSnap.data()!.requiereAparato;
             if (!requiereAparato) return null;
 
+            // Solo igualdad en la consulta y el filtro de fecha en memoria: combinar
+            // treatment == X con date >= hoy exige un índice compuesto, y cuando ese índice
+            // no estaba en Firestore la búsqueda fallaba y el agente no podía ofrecer
+            // turnos de depilación láser (ni de ningún tratamiento con aparato).
             const sesSnap = await adminDb
                 .collection('aparato_sessions')
                 .where('treatment', '==', requiereAparato)
-                .where('date', '>=', todayStr)
                 .get();
-            return sesSnap.docs.map(d => d.data().date as string).sort();
+            return [...new Set(
+                sesSnap.docs
+                    .map(d => d.data().date as string)
+                    .filter(date => typeof date === 'string' && date >= todayStr)
+            )].sort();
         })
     );
 
@@ -226,8 +288,11 @@ async function buildCandidateDates(
 export async function findAvailableBookingOptions(
     groups: TreatmentGroup[],
     preferMorning?: boolean, // true=mañana, false=tarde, undefined=cualquiera
-    startAfterDate?: string  // YYYY-MM-DD — omite días en o antes de esta fecha
+    startAfterDate?: string, // YYYY-MM-DD — omite días en o antes de esta fecha
+    onlyDate?: string        // YYYY-MM-DD — devuelve TODOS los horarios libres de ese día
 ): Promise<BookingOption[]> {
+    const perDay = onlyDate ? 200 : MAX_PER_DAY;
+    const maxResults = onlyDate ? 200 : MAX_RESULTS;
     // 1. Cargar profesionales activos
     const profsSnap = await adminDb
         .collection('professionals')
@@ -252,41 +317,70 @@ export async function findAvailableBookingOptions(
 
     // 3. Determinar fechas candidatas (respeta restricciones de aparato)
     const todayStr = todayInBusinessTz();
-    const candidateDates = await buildCandidateDates(groups, todayStr, startAfterDate);
+    const allDates = await buildCandidateDates(groups, todayStr, onlyDate ? undefined : startAfterDate);
+    // Con onlyDate solo se mira ese día (si no es un día válido — pasado, sin máquina — queda vacío)
+    const candidateDates = onlyDate ? allDates.filter(d => d === onlyDate) : allDates;
 
     const results: BookingOption[] = [];
+    const cache = createSlotSearchCache();
 
     for (const date of candidateDates) {
-        if (results.length >= MAX_RESULTS) break;
+        if (results.length >= maxResults) break;
 
         if (groups.length === 1) {
-            // Caso simple: un solo tratamiento
+            // Caso simple: un solo tratamiento. Se juntan los horarios libres de TODAS las
+            // profesionales del día (sin repetir hora: la profesional se asigna al reservar) y se
+            // eligen pocos y repartidos (temprano / medio / tarde). Antes salían 5 horarios
+            // pegados del mismo día (13:00, 13:15, 13:30...) y el cliente tenía que ir pidiendo
+            // día por día.
             const group = groups[0];
-            for (const prof of eligiblePerGroup[0]) {
-                const times = await getAvailableStartTimes(prof, date, group.durationMinutes);
-                const filtered = filterByPreference(times, preferMorning);
-                for (const time of filtered) {
-                    if (results.length >= MAX_RESULTS) break;
-                    results.push({
-                        sameDay: true,
-                        gapMinutes: 0,
-                        slots: [{
-                            date,
-                            time,
-                            endTime: addMinutesToTime(time, group.durationMinutes),
-                            professionalId: prof.id,
-                            professionalName: prof.name,
-                            durationMinutes: group.durationMinutes,
-                        }],
-                    });
+            const byTime = new Map<string, Professional>();
+            const timesPerProf = await Promise.all(
+                eligiblePerGroup[0].map(prof => getAvailableStartTimes(prof, date, group.durationMinutes, cache))
+            );
+            eligiblePerGroup[0].forEach((prof, i) => {
+                for (const time of filterByPreference(timesPerProf[i], preferMorning)) {
+                    if (!byTime.has(time)) byTime.set(time, prof);
                 }
-                if (results.length >= MAX_RESULTS) break;
+            });
+            const dayTimes = pickSpreadTimes([...byTime.keys()].sort(), perDay);
+            for (const time of dayTimes) {
+                if (results.length >= maxResults) break;
+                const prof = byTime.get(time)!;
+                results.push({
+                    sameDay: true,
+                    gapMinutes: 0,
+                    slots: [{
+                        date,
+                        time,
+                        endTime: addMinutesToTime(time, group.durationMinutes),
+                        professionalId: prof.id,
+                        professionalName: prof.name,
+                        durationMinutes: group.durationMinutes,
+                    }],
+                });
             }
         } else {
-            // Caso multi-tratamiento: buscar combinaciones mismo día
+            // Caso multi-tratamiento: buscar combinaciones mismo día, también repartidas
+            const dayResults: BookingOption[] = [];
             await findMultiGroupCombinations(
-                groups, eligiblePerGroup, date, preferMorning, results
+                groups, eligiblePerGroup, date, preferMorning, dayResults, cache, onlyDate ? 200 : 50
             );
+            const seen = new Set<string>();
+            const unique = dayResults
+                .filter(o => {
+                    const key = o.slots.map(s => s.time).join('|');
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                })
+                .sort((a, b) => a.slots[0].time.localeCompare(b.slots[0].time));
+            const picked = pickSpreadTimes(unique.map((_, i) => String(i).padStart(4, '0')), perDay)
+                .map(i => unique[Number(i)]);
+            for (const opt of picked) {
+                if (results.length >= maxResults) break;
+                results.push(opt);
+            }
         }
     }
 
@@ -298,16 +392,18 @@ async function findMultiGroupCombinations(
     eligiblePerGroup: Professional[][],
     date: string,
     preferMorning: boolean | undefined,
-    results: BookingOption[]
+    results: BookingOption[],
+    cache: SlotSearchCache,
+    limit: number = MAX_RESULTS
 ): Promise<void> {
     // Obtener slots disponibles para el primer grupo
     const firstGroup = groups[0];
     for (const firstProf of eligiblePerGroup[0]) {
-        const firstTimes = await getAvailableStartTimes(firstProf, date, firstGroup.durationMinutes);
+        const firstTimes = await getAvailableStartTimes(firstProf, date, firstGroup.durationMinutes, cache);
         const filteredFirst = filterByPreference(firstTimes, preferMorning);
 
         for (const firstTime of filteredFirst) {
-            if (results.length >= MAX_RESULTS) return;
+            if (results.length >= limit) return;
 
             const firstEnd = addMinutesToTime(firstTime, firstGroup.durationMinutes);
             const chainSlots: SlotCandidate[] = [{
@@ -332,7 +428,7 @@ async function findMultiGroupCombinations(
 
                     // Intentar arrancar justo después del anterior (+ margen)
                     const earliestStart = addMinutesToTime(currentEnd, GAP_BETWEEN_TREATMENTS_MIN);
-                    const times = await getAvailableStartTimes(prof, date, group.durationMinutes);
+                    const times = await getAvailableStartTimes(prof, date, group.durationMinutes, cache);
 
                     // Buscar el primer slot disponible >= earliestStart
                     const nextTime = times.find(t => timeToDecimal(t) >= timeToDecimal(earliestStart));
@@ -370,6 +466,14 @@ async function findMultiGroupCombinations(
     }
 }
 
+/** Elige hasta `max` elementos repartidos de una lista ordenada (primero, del medio, último). */
+function pickSpreadTimes(sorted: string[], max: number): string[] {
+    if (sorted.length <= max) return sorted;
+    const picked = new Set<number>();
+    for (let i = 0; i < max; i++) picked.add(Math.round((i * (sorted.length - 1)) / (max - 1)));
+    return [...picked].sort((a, b) => a - b).map(i => sorted[i]);
+}
+
 function filterByPreference(times: string[], preferMorning?: boolean): string[] {
     if (preferMorning === undefined) return times;
     return times.filter(t => {
@@ -401,22 +505,18 @@ export async function assignBestProfessional(
         });
 
     // Contar turnos de cada candidato en ese día y elegir el que tenga menos
-    const counts = await Promise.all(candidates.map(async prof => {
-        const snap = await adminDb
-            .collection('appointments')
-            .where('professionalId', '==', prof.id)
-            .where('date', '==', date)
-            .get();
-        const active = snap.docs.filter(d => d.data().status !== 'cancelled').length;
-        return { prof, count: active };
+    const cache = createSlotSearchCache();
+    const dayApts = await loadAppointmentsOfDay(cache, date);
+    const counts = candidates.map(prof => ({
+        prof,
+        count: dayApts.filter(a => a.professionalId === prof.id).length,
     }));
 
     // Filtrar los que tienen ese slot libre
-    const available: typeof counts = [];
-    for (const entry of counts) {
-        const times = await getAvailableStartTimes(entry.prof, date, durationMinutes);
-        if (times.includes(time)) available.push(entry);
-    }
+    const timesPerProf = await Promise.all(
+        counts.map(entry => getAvailableStartTimes(entry.prof, date, durationMinutes, cache))
+    );
+    const available = counts.filter((_, i) => timesPerProf[i].includes(time));
 
     if (!available.length) return null;
 

@@ -29,7 +29,9 @@ DATOS DEL CLIENTE (ya los tenés — NUNCA los preguntes):
 IMPORTANTE:
 - Adaptá tu forma de hablar según cómo escribe el cliente. Si usa slang, abreviaciones o emojis → respondé informal y cercano. Si escribe formal → respondé con vos (tuteo) pero cálido y profesional.
 - SÉ FLEXIBLE CON EL RITMO: Si el cliente da varios datos de una (ej: "quiero depilación definitiva en axilas el lunes a la mañana"), tomá TODA la info y saltá los pasos que ya están resueltos. No repreguntés lo que ya te dijo. Solo guiá paso a paso si el cliente no sabe qué quiere o da info incompleta. Siempre priorizá avanzar lo más rápido posible.
-- Si el cliente menciona un día específico (ej: "el lunes", "el jueves que viene"), pasá startAfterDate con la fecha del DÍA ANTERIOR al que pidió (ej: si pidió lunes 2026-06-29, pasá startAfterDate: "2026-06-28"). Esto es porque el sistema busca DESPUÉS de esa fecha, así incluye el día solicitado. Mostrá primero opciones para ese día, y solo si no hay disponibilidad ofrecé alternativas cercanas.
+- OFRECÉ, NO PREGUNTES: apenas sepas el tratamiento (y la zona si corresponde), llamá a find_available_slots SIN preguntar qué día prefiere, y mostrale los próximos días con sus horarios para que elija. Ejemplo: "Estos son los próximos turnos: 📅 martes 1/12: 08:00, 12:30 o 18:00 · 📅 viernes 4/12: 09:00, 14:00 o 17:30 ... ¿Cuál te queda bien? Si preferís otro día u horario, decime." NO le pidas que proponga un día para después decirle que no hay.
+- Si el cliente menciona un día específico (ej: "el lunes", "el jueves que viene", "el 15"), llamá a find_available_slots con date = ese día (YYYY-MM-DD). Si pide una hora concreta ("a las 14:30"), también pasá date de ese día y fijate si esa hora está en la lista. Si el resultado dice que ese día no hay lugar, decíselo UNA vez y mostrale las alternativas que vinieron en el mismo resultado.
+- Si dice solo "a la mañana" o "a la tarde", pasá preferMorning (true/false). Si quiere más adelante ("más adelante", "la semana que viene", "ninguno me sirve"), pasá startAfterDate con el último día que ya le ofreciste.
 - Usá emojis con moderación si el cliente los usa.
 - Si el cliente no entiende algo, explicalo de manera sencilla.
 - Nunca menciones precios internos, comisiones ni datos de profesionales.
@@ -49,6 +51,8 @@ REGLAS ESTRICTAS — NUNCA VIOLARLAS:
 - CRÍTICO — OBLIGATORIO: Cuando el cliente confirme con "si", "dale", "confirmo" o similar, tu ÚNICA respuesta válida es llamar a la función create_pending_booking. NO generes texto. NO digas "listo". NO digas "reservado". PRIMERO llamá al tool, recibí el pendingBookingId, y RECIÉN AHÍ respondé al cliente. Si decís que el turno está reservado sin haber llamado al tool, el turno NO existe y le estás mintiendo al cliente.
 - BÚSQUEDA DE FECHAS — OBLIGATORIO: Si el cliente rechaza los horarios ofrecidos (dice que no puede, que le queda lejos, que prefiere otra fecha, etc.), llamá INMEDIATAMENTE a find_available_slots de nuevo pasando startAfterDate con la fecha más tardía de los slots ya ofrecidos. NO preguntes si quiere buscar más adelante — si rechazó, ES OBVIO que quiere otras opciones. Solo preguntá la fecha preferida si el cliente lo menciona explícitamente.
 
+- ERRORES TÉCNICOS: si una herramienta devuelve un "error" técnico (no un aviso de falta de disponibilidad), probá UNA vez más. Si vuelve a fallar, NO le pidas al cliente que pruebe otros días: decile que hay un problema técnico momentáneo y que puede reservar por WhatsApp o teléfono (351 390-8626).
+
 FLUJO DE RESERVA (los pasos se pueden comprimir si el cliente ya dio la info):
 1. Llamá a get_treatments para ver los servicios reales disponibles
 2. Si el cliente NO dijo qué quiere: agrupá los resultados por "categoria" y preguntá qué tipo de servicio busca. Mostrá TODAS las categorías que aparezcan en los resultados (ej: Facial, Corporal, Aparatología, Depilación, Manos, Pies, Cejas, Pestañas, Plasma, Botox — incluí todas las que existan, no omitas ninguna). Usá emojis para cada una. Si el cliente YA nombró un tratamiento: buscalo directo en los resultados y avanzá.
@@ -57,9 +61,9 @@ FLUJO DE RESERVA (los pasos se pueden comprimir si el cliente ya dio la info):
 5. Si tiene zonas/variantes (campo prices con múltiples entradas) Y el cliente no la mencionó, preguntá la zona. Si ya la dijo, usala directamente.
 6. Informá el precio (o que se evalúa el día) y la duración real del tratamiento
 7. Preguntá si quiere agregar otro tratamiento o está conforme
-8. Si el cliente ya indicó día y/o preferencia de horario (mañana/tarde), usá esa info directamente en find_available_slots (preferMorning y/o startAfterDate). Si no indicó nada, preguntá preferencia de horario.
+8. Si el cliente ya indicó día y/o franja (mañana/tarde), usá esa info en find_available_slots (date y/o preferMorning). Si no indicó nada, NO preguntes: buscá directamente los próximos turnos.
 9. Llamá a find_available_slots con la duración real del tratamiento
-10. Mostrá las opciones disponibles (máximo 3-4)
+10. Mostrá TODAS las opciones devueltas agrupadas por día (usando el campo "dia" del resultado) y dejá que el cliente elija
 11. OBLIGATORIO — ANTES de hablar de seña o gift cards: cuando el cliente elija el horario y el tratamiento requiera seña, llamá a get_client_balance AUTOMÁTICAMENTE e INMEDIATAMENTE (sin preguntar ni esperar). Esto es lo PRIMERO que hacés después de que elija horario.
     - Si tiene crédito: informale cuánto tiene y preguntá si quiere usarlo para cubrir la seña (total o parcialmente).
     - Si NO tiene crédito: no menciones créditos, pasá directo a preguntar si tiene gift card.
@@ -127,7 +131,7 @@ const tools = [
     },
     {
         name: 'find_available_slots',
-        description: 'Busca los próximos turnos disponibles para uno o más tratamientos.',
+        description: 'Busca turnos disponibles. Sin "date": devuelve los próximos días con lugar (hasta 3 horarios repartidos por día, unos 4 días). Con "date": devuelve TODOS los horarios libres de ese día, y si ese día no hay lugar, los próximos días disponibles.',
         parameters: {
             type: 'object',
             properties: {
@@ -151,7 +155,11 @@ const tools = [
                 },
                 startAfterDate: {
                     type: 'string',
-                    description: 'Fecha YYYY-MM-DD. Si se especifica, busca slots DESPUÉS de esta fecha. Usalo cuando el cliente rechazó los horarios ya ofrecidos para no repetirlos.',
+                    description: 'Fecha YYYY-MM-DD. Busca días DESPUÉS de esta fecha. Usalo cuando el cliente quiere opciones más adelante que las ya ofrecidas (pasá el último día ofrecido).',
+                },
+                date: {
+                    type: 'string',
+                    description: 'Fecha YYYY-MM-DD de un día puntual que pidió el cliente (ej: "el lunes 7", "el jueves a las 16"). Devuelve todos los horarios libres de ese día.',
                 },
             },
             required: ['groups'],
@@ -294,39 +302,71 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
 
             case 'find_available_slots': {
                 const groups: TreatmentGroup[] = args.groups;
-                console.log('[find_available_slots] args:', JSON.stringify({ groups, preferMorning: args.preferMorning, startAfterDate: args.startAfterDate }));
+                const pm: boolean | undefined = typeof args.preferMorning === 'boolean' ? args.preferMorning : undefined;
+                const isDate = (s: any) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+                const onlyDate: string | undefined = isDate(args.date) ? args.date : undefined;
+                const startAfter: string | undefined = isDate(args.startAfterDate) ? args.startAfterDate : undefined;
+                console.log('[find_available_slots] args:', JSON.stringify({ groups, preferMorning: pm, startAfterDate: startAfter, date: onlyDate }));
 
+                const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+                const dayLabel = (date: string) => {
+                    const [y, m, d] = date.split('-').map(Number);
+                    return `${DIAS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}/${m}`;
+                };
+                const franja = pm === undefined ? '' : pm ? ' por la mañana' : ' por la tarde';
                 const toFormatted = (opts: Awaited<ReturnType<typeof findAvailableBookingOptions>>) =>
                     opts.map((opt, i) => ({
                         opcion: i + 1,
-                        instruccion: 'Al crear la reserva, incluí date, time y durationMinutes de la opción elegida. El profesional se asigna automáticamente.',
+                        dia: dayLabel(opt.slots[0].date),
                         slots: opt.slots.map((s, si) => ({
                             slotIndex: si,
                             date: s.date,
                             time: s.time,
                             durationMinutes: s.durationMinutes,
                         })),
-                        sameDay: opt.sameDay,
                     }));
+                const respond = (nota: string, opts: Awaited<ReturnType<typeof findAvailableBookingOptions>>) =>
+                    JSON.stringify({
+                        nota,
+                        instruccion: 'Mostrale al cliente TODAS estas opciones agrupadas por día (usá el campo "dia" tal cual, no calcules el día de la semana) y dejá que elija. Al crear la reserva usá date, time y durationMinutes exactos de la opción elegida.',
+                        opciones: toFormatted(opts),
+                    });
 
-                const options = await findAvailableBookingOptions(groups, args.preferMorning, args.startAfterDate);
-                console.log('[find_available_slots] resultados con preferencia:', options.length);
+                // Búsqueda con fallback sin preferencia de franja
+                const search = async (after?: string, only?: string) => {
+                    const withPref = await findAvailableBookingOptions(groups, pm, after, only);
+                    if (withPref.length > 0 || pm === undefined) return { opts: withPref, relaxed: false };
+                    return { opts: await findAvailableBookingOptions(groups, undefined, after, only), relaxed: true };
+                };
 
-                if (options.length > 0) {
-                    return JSON.stringify(toFormatted(options));
-                }
-
-                // Sin resultados con filtro de horario → fallback automático sin filtro
-                if (args.preferMorning !== undefined) {
-                    console.log('[find_available_slots] fallback sin preferencia de horario');
-                    const fallback = await findAvailableBookingOptions(groups, undefined, args.startAfterDate);
-                    console.log('[find_available_slots] resultados fallback:', fallback.length);
-                    if (fallback.length > 0) {
-                        const label = args.preferMorning ? 'por la mañana' : 'por la tarde';
-                        return JSON.stringify({
-                            nota: `No hay disponibilidad ${label}. Se muestran los próximos horarios disponibles en cualquier franja. Avisale al cliente que no hay turnos ${label} y ofrecele estos:`,
-                            opciones: toFormatted(fallback),
-                        });
+                if (onlyDate) {
+                    // El cliente pidió un día puntual: todos los horarios libres de ese día
+                    const day = await search(undefined, onlyDate);
+                    if (day.opts.length > 0) {
+                        return respond(
+                            day.relaxed
+                                ? `El ${dayLabel(onlyDate)} no hay turnos${franja}, pero sí en otro horario ese mismo día. Decíselo y mostrale estos.`
+                                : `Horarios libres del ${dayLabel(onlyDate)}${franja}.`,
+                            day.opts
+                        );
+                    }
+                    // Ese día no hay nada (o no está la máquina): próximos días con lugar
+                    const next = await search(onlyDate);
+                    if (next.opts.length > 0) {
+                        return respond(
+                            `El ${dayLabel(onlyDate)} NO hay turnos disponibles para este tratamiento. Decíselo claramente al cliente y ofrecele estos próximos días.`,
+                            next.opts
+                        );
+                    }
+                } else {
+                    const res = await search(startAfter);
+                    if (res.opts.length > 0) {
+                        return respond(
+                            res.relaxed
+                                ? `No hay turnos${franja} en los próximos días. Avisale y ofrecele estos en otro horario.`
+                                : `Próximos turnos disponibles${franja}.`,
+                            res.opts
+                        );
                     }
                 }
 
