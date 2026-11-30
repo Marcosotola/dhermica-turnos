@@ -26,6 +26,13 @@ export default function ReservarPage() {
     const [isThinking, setIsThinking] = useState(false);
     const [paymentUrl, setPaymentUrl] = useState<string | null>(null);
     const [requiresPayment, setRequiresPayment] = useState(true);
+    // Id de la conversación: el servidor guarda con él el historial completo del agente
+    // (incluidos los resultados de las herramientas) en bookingChats/{chatId}.
+    const chatIdRef = useRef<string>(
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+            ? crypto.randomUUID()
+            : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+    );
     const bottomRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -53,6 +60,7 @@ export default function ReservarPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     messages: newMessages,
+                    chatId: chatIdRef.current,
                     clientName: profile?.fullName || '',
                     clientEmail: profile?.email || user?.email || '',
                     clientPhone: profile?.phone || '',

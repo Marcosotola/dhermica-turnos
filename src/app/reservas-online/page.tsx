@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { formatArgentineCurrency } from '@/lib/utils/currency';
+import BookingChatsList from '@/components/bookings/BookingChatsList';
 
 interface ChatMessage { role: 'user' | 'assistant'; content: string; }
 interface BookingSlot { treatmentNames: string[]; zones: string[]; date: string; time: string; durationMinutes: number; }
@@ -41,6 +42,7 @@ export default function ReservasOnlinePage() {
     const [filter, setFilter] = useState<'all' | 'confirmed' | 'pending_payment' | 'expired'>('all');
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+    const [tab, setTab] = useState<'bookings' | 'chats'>('bookings');
 
     useEffect(() => {
         if (!loading && profile?.role !== 'admin' && profile?.role !== 'secretary') {
@@ -112,6 +114,25 @@ export default function ReservasOnlinePage() {
                     </div>
                 </div>
 
+                {/* Pestañas */}
+                <div className="flex bg-white rounded-2xl p-1 mb-4 shadow-sm border border-gray-100">
+                    {([['bookings', 'Reservas', Calendar], ['chats', 'Conversaciones', MessageSquare]] as const).map(([key, label, Icon]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            onClick={() => setTab(key)}
+                            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold transition-all ${
+                                tab === key ? 'bg-[#484450] text-white' : 'text-gray-500'
+                            }`}
+                        >
+                            <Icon className="w-4 h-4" /> {label}
+                        </button>
+                    ))}
+                </div>
+
+                {tab === 'chats' && user ? (
+                    <BookingChatsList user={user} />
+                ) : (<>
                 {/* Filtros */}
                 <div className="flex gap-2 mb-4 flex-wrap">
                     {(['all', 'confirmed', 'pending_payment', 'expired'] as const).map(f => (
@@ -252,6 +273,7 @@ export default function ReservasOnlinePage() {
                         })}
                     </div>
                 )}
+                </>)}
             </div>
         </div>
     );

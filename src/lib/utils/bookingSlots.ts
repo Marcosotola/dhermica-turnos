@@ -1,7 +1,7 @@
 import { adminDb } from '../firebase/admin';
 import { Professional } from '../types/professional';
 import { WORKING_HOURS } from '../types/appointment';
-import { timeToDecimal, decimalToTime, getDayOfWeek, formatDate } from './time';
+import { timeToDecimal, decimalToTime, getDayOfWeek } from './time';
 
 const MAX_SEARCH_DAYS = 90;
 const MAX_RESULTS = 5;
@@ -23,6 +23,23 @@ export interface BookingOption {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+const BUSINESS_TIME_ZONE = 'America/Argentina/Cordoba';
+
+/**
+ * Fecha de hoy (YYYY-MM-DD) en Argentina. El servidor corre en UTC: con
+ * `new Date().toISOString()` entre las 21:00 y las 24:00 "hoy" ya era mañana,
+ * y el agente ofrecía / descartaba días corridos en uno.
+ */
+export function todayInBusinessTz(): string {
+    return new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIME_ZONE });
+}
+
+/** Suma días a una fecha YYYY-MM-DD sin depender de la zona horaria del servidor. */
+export function addDaysToDateStr(dateStr: string, days: number): string {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + days)).toISOString().split('T')[0];
+}
 
 function addMinutesToTime(time: string, minutes: number): string {
     const decimal = timeToDecimal(time) + minutes / 60;
@@ -157,7 +174,6 @@ export interface TreatmentGroup {
  */
 async function buildCandidateDates(
     groups: TreatmentGroup[],
-    today: Date,
     todayStr: string,
     startAfterDate?: string
 ): Promise<string[]> {
@@ -193,9 +209,7 @@ async function buildCandidateDates(
     // Sin restricción de aparato: generar los próximos MAX_SEARCH_DAYS días
     const dates: string[] = [];
     for (let offset = 1; offset <= MAX_SEARCH_DAYS; offset++) {
-        const d = new Date(today);
-        d.setDate(today.getDate() + offset);
-        const date = formatDate(d);
+        const date = addDaysToDateStr(todayStr, offset);
         if (startAfterDate && date <= startAfterDate) continue;
         dates.push(date);
     }
@@ -237,9 +251,8 @@ export async function findAvailableBookingOptions(
     });
 
     // 3. Determinar fechas candidatas (respeta restricciones de aparato)
-    const today = new Date();
-    const todayStr = today.toISOString().split('T')[0];
-    const candidateDates = await buildCandidateDates(groups, today, todayStr, startAfterDate);
+    const todayStr = todayInBusinessTz();
+    const candidateDates = await buildCandidateDates(groups, todayStr, startAfterDate);
 
     const results: BookingOption[] = [];
 

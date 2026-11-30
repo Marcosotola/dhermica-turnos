@@ -1,21 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { adminDb } from '@/lib/firebase/admin';
-import { findAvailableBookingOptions, assignBestProfessional, TreatmentGroup } from '@/lib/utils/bookingSlots';
+import { findAvailableBookingOptions, assignBestProfessional, TreatmentGroup, todayInBusinessTz } from '@/lib/utils/bookingSlots';
 import { createPendingBookingAdmin } from '@/lib/firebase/pendingBookingsAdmin';
 import { getAuthenticatedUser } from '@/lib/firebase/serverAuth';
 import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
+import { FieldValue } from 'firebase-admin/firestore';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
 function buildSystemPrompt(clientName: string, clientEmail: string, clientPhone: string, clientSex: string): string {
     const sexLabel = clientSex === 'male' ? 'masculino' : 'femenino';
-    const today = new Date();
-    const todayStr = today.toLocaleDateString('es-AR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-    const todayISO = today.toISOString().split('T')[0];
+    const todayISO = todayInBusinessTz();
+    const todayStr = new Date().toLocaleDateString('es-AR', {
+        timeZone: 'America/Argentina/Cordoba', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    });
+    const year = todayISO.slice(0, 4);
     return `Sos la asistente virtual de Dhermica Estética Unisex. Tu trabajo es ayudar a los clientes a reservar turnos de forma amigable y simple, como lo haría una secretaria real.
 
-FECHA ACTUAL: Hoy es ${todayStr} (${todayISO}). SIEMPRE usá el año actual (${today.getFullYear()}) para las fechas de los turnos. NUNCA uses un año anterior.
+FECHA ACTUAL: Hoy es ${todayStr} (${todayISO}). SIEMPRE usá el año actual (${year}) o el siguiente para las fechas de los turnos. NUNCA uses un año anterior. NUNCA ofrezcas un día ni un horario que no te haya devuelto find_available_slots en ESTA conversación: si el cliente pide otro día u horario, volvé a llamar a find_available_slots.
 
 DATOS DEL CLIENTE (ya los tenés — NUNCA los preguntes):
 - Nombre: ${clientName}
@@ -38,7 +41,8 @@ REGLAS ESTRICTAS — NUNCA VIOLARLAS:
 - NUNCA menciones, sugieras ni inventes tratamientos que no estén en la base de datos.
 - SIEMPRE llamá a get_treatments PRIMERO antes de hablar de cualquier servicio.
 - Si el cliente nombra algo con un nombre distinto al de la BD (ej: "depilación definitiva", "laser", "cera", "hilo"), NO digas que no existe. Buscá en los resultados de get_treatments el tratamiento más similar, proponeselo con su nombre EXACTO de la BD y confirmá si es eso lo que busca. Solo decí que no está disponible si verdaderamente no hay ningún tratamiento relacionado.
-- NUNCA inventes precios, duraciones NI MONTOS DE SEÑA. Usá SOLO los valores EXACTOS que devuelve get_treatment_details. El campo depositAmount contiene el monto exacto de la seña — NUNCA uses otro número.
+- NUNCA inventes precios, duraciones NI MONTOS DE SEÑA. Usá SOLO los valores EXACTOS que devuelve get_treatment_details. El campo depositAmount contiene el monto exacto de la seña — NUNCA uses otro número, NUNCA lo dividas ni lo redondees, y la seña NO es igual al precio del tratamiento.
+- LA SEÑA ES UNA POR TURNO: si un turno tiene varios tratamientos, se cobra la seña más alta de ellos (no se suman). Si son varios turnos (ej: dos personas), se suma una seña por cada turno. El monto final lo calcula el sistema y te lo devuelve create_pending_booking en el campo depositAmount: si difiere de lo que dijiste, corregilo con el cliente usando el del sistema.
 - Si el campo tienePrecioFijo es false, decile al cliente que el precio se evalúa el día del turno.
 - Si requiereSeña es false o depositAmount es 0, la reserva no requiere pago anticipado.
 - Para find_available_slots, usá la duracionMinutos que viene de get_treatment_details. Si es null, preguntale al cliente cuánto tiempo suele durar su sesión (en base a experiencias anteriores) o usá 60 como estimado y avisale.
@@ -71,8 +75,9 @@ FLUJO DE RESERVA (los pasos se pueden comprimir si el cliente ya dio la info):
         - treatmentIds: array con el/los id del/de los tratamiento/s elegidos para ESE turno (obtenidos de get_treatments)
         - treatmentNames: array con el/los nombre/s del/de los tratamiento/s (mismo orden que treatmentIds)
         - zones: array con la/las zona/s elegida/s por el cliente (ej: ["Abdomen"], mismo orden que treatmentIds)
-    - depositAmount: el valor de depositAmount de get_treatment_details (puede ser 0)
-    - depositBreakdown: { mercadopagoAmount: depositAmount } (o menos si usó gift card)
+    - depositAmount: la seña total según la regla de una seña por turno (puede ser 0)
+    - depositBreakdown: { mercadopagoAmount: depositAmount } (o menos si usó gift card / crédito; incluí clientCreditId y clientCreditAmount si usa crédito, y giftCardId y giftCardAmount si usa gift card)
+17. Si create_pending_booking devuelve un campo "error", el turno NO se creó: explicale al cliente lo que pasó y seguí las instrucciones del error (por ejemplo, buscar horarios de nuevo). NUNCA le digas que quedó reservado.
 
 GIFT CARDS — MUY IMPORTANTE:
 - Las gift cards se identifican por un CÓDIGO que tiene el cliente (se lo dieron al recibirla como regalo).
@@ -360,7 +365,7 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
 
                 const doc = snap.docs[0];
                 const gc = doc.data();
-                const today = new Date().toISOString().split('T')[0];
+                const today = todayInBusinessTz();
 
                 if (gc.status === 'used' || (gc.remainingBalance ?? 0) <= 0) {
                     return JSON.stringify({ valid: false, reason: 'La gift card ya fue utilizada' });
@@ -386,14 +391,16 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
                     return JSON.stringify({ error: 'No se recibieron slots en la reserva. Volvé a llamar find_available_slots para obtener fecha y hora.' });
                 }
 
-                const todayDate = new Date().toISOString().split('T')[0];
-                const currentYear = new Date().getFullYear();
+                // Antes, si llegaba una fecha pasada (ej: el modelo usaba el año anterior) se le
+                // cambiaba el año en silencio y se reservaba un día que nunca se ofreció.
+                // Ahora se rechaza y el modelo tiene que volver a buscar disponibilidad.
+                const todayDate = todayInBusinessTz();
                 for (const slot of rawSlots) {
-                    if (slot.date && slot.date < todayDate) {
-                        slot.date = slot.date.replace(/^\d{4}/, String(currentYear));
-                        if (slot.date < todayDate) {
-                            return JSON.stringify({ error: `La fecha ${slot.date} es pasada. Volvé a llamar find_available_slots para obtener fechas válidas.` });
-                        }
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(slot.date || '') || !/^\d{2}:\d{2}$/.test(slot.time || '')) {
+                        return JSON.stringify({ error: `Fecha u hora inválida (${slot.date} ${slot.time}). El turno NO se creó. Volvé a llamar find_available_slots y usá date y time exactos de una opción.` });
+                    }
+                    if (slot.date <= todayDate) {
+                        return JSON.stringify({ error: `La fecha ${slot.date} ya pasó o es hoy (hoy es ${todayDate}). El turno NO se creó. Volvé a llamar find_available_slots para obtener fechas válidas y ofrecéselas al cliente.` });
                     }
                 }
 
@@ -477,8 +484,53 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
                     })
                 );
 
-                const depositAmount = args.depositAmount ?? 0;
-                const breakdown = args.depositBreakdown || { mercadopagoAmount: depositAmount };
+                // Validaciones server-side: el modelo no puede crear reservas sin tratamiento
+                // válido ni en horarios sin profesional libre (antes quedaban con professionalId '').
+                for (const s of slotsWithNames) {
+                    if (s.treatmentIds.length === 0 || s.treatmentIds.some(tid => !treatCache[tid])) {
+                        return JSON.stringify({ error: 'Falta el id del tratamiento o no existe en la base. El turno NO se creó. Volvé a llamar get_treatments y pasá los treatmentIds exactos dentro de cada slot.' });
+                    }
+                    if (!s.professionalId) {
+                        return JSON.stringify({ error: `No hay ningún profesional disponible el ${s.date} a las ${s.time} para ${s.treatmentNames.join(' + ')}. El turno NO se creó. Avisale al cliente que ese horario no está disponible, volvé a llamar find_available_slots y ofrecé solo opciones que devuelva.` });
+                    }
+                }
+                // Dos turnos de la misma reserva (ej: dos personas) no pueden caer superpuestos
+                // en la misma profesional: la asignación se hace en paralelo y no se ven entre sí.
+                const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+                for (let i = 0; i < slotsWithNames.length; i++) {
+                    for (let j = i + 1; j < slotsWithNames.length; j++) {
+                        const a = slotsWithNames[i], b = slotsWithNames[j];
+                        if (a.professionalId === b.professionalId && a.date === b.date
+                            && toMin(a.time) < toMin(b.time) + b.durationMinutes
+                            && toMin(b.time) < toMin(a.time) + a.durationMinutes) {
+                            return JSON.stringify({ error: `Los turnos del ${a.date} a las ${a.time} y ${b.time} se superponen y no hay dos profesionales libres a la vez. El turno NO se creó. Volvé a llamar find_available_slots con un grupo por persona para encontrar horarios compatibles.` });
+                        }
+                    }
+                }
+
+                // La seña la calcula el servidor desde la BD: una seña por turno (la más alta de
+                // sus tratamientos). Antes se usaba el número que mandaba el modelo y cobraba
+                // montos inventados ($2.400, $11.000, $20.000, $30.000...).
+                const depositAmount = slotsWithNames.reduce((sum, s) =>
+                    sum + Math.max(0, ...s.treatmentIds.map(tid => Number(treatCache[tid]?.depositAmount) || 0)), 0);
+                if (args.depositAmount !== undefined && Number(args.depositAmount) !== depositAmount) {
+                    console.warn(`[create_pending_booking] Seña del modelo (${args.depositAmount}) distinta a la de la BD (${depositAmount}); se usa la de la BD.`);
+                }
+                const breakdown: any = { ...(args.depositBreakdown || {}) };
+
+                // Crédito a favor: verificar que exista, sea del cliente y esté disponible.
+                if (breakdown.clientCreditId) {
+                    const creditSnap = await adminDb.collection('clientCredits').doc(String(breakdown.clientCreditId)).get();
+                    const credit = creditSnap.exists ? creditSnap.data()! : null;
+                    if (credit && credit.clientId === clientId && credit.status === 'available') {
+                        breakdown.clientCreditAmount = Math.max(0, Math.min(Number(breakdown.clientCreditAmount) || credit.amount, credit.amount, depositAmount));
+                    } else {
+                        delete breakdown.clientCreditId;
+                        breakdown.clientCreditAmount = 0;
+                    }
+                } else {
+                    breakdown.clientCreditAmount = 0;
+                }
 
                 // Gemini a veces manda el código que tipeó el cliente en vez del giftCardId real
                 // que devolvió validate_gift_card. Si no se corrige acá, bookingConfirmation.ts
@@ -493,14 +545,22 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
                             .get();
                         if (!byCode.empty) gcDoc = byCode.docs[0];
                     }
-                    if (gcDoc.exists) {
+                    const gc = gcDoc.exists ? gcDoc.data()! : null;
+                    const gcUsable = gc
+                        && !['used', 'redeemed'].includes(gc.status)
+                        && (gc.remainingBalance ?? 0) > 0
+                        && !(gc.expiryDate && gc.expiryDate < todayDate);
+                    if (gcUsable) {
                         breakdown.giftCardId = gcDoc.id;
-                        const remaining = gcDoc.data()!.remainingBalance ?? 0;
-                        breakdown.giftCardAmount = Math.max(0, Math.min(breakdown.giftCardAmount || 0, remaining));
+                        const remaining = gc!.remainingBalance ?? 0;
+                        breakdown.giftCardAmount = Math.max(0, Math.min(Number(breakdown.giftCardAmount) || remaining, remaining));
                     } else {
                         delete breakdown.giftCardId;
                         breakdown.giftCardAmount = 0;
                     }
+                } else {
+                    // Sin gift card identificada no se descuenta nada de Mercado Pago
+                    breakdown.giftCardAmount = 0;
                 }
 
                 const creditUsed = breakdown.clientCreditAmount || 0;
@@ -510,7 +570,7 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
                 breakdown.mercadopagoAmount = Math.max(0, depositAmount - creditUsed - giftCardUsed);
 
                 const pendingId = await createPendingBookingAdmin({
-                    clientId: args.clientId || clientId,
+                    clientId,
                     clientName: args.clientName || '',
                     clientEmail: args.clientEmail,
                     clientPhone: args.clientPhone,
@@ -526,6 +586,8 @@ async function runTool(name: string, args: any, clientId: string): Promise<strin
                     pendingBookingId: pendingId,
                     paymentUrl: `/reservar/pago/${pendingId}`,
                     requiresPayment: mpAmount > 0,
+                    depositAmount,
+                    turnos: slotsWithNames.map(s => ({ date: s.date, time: s.time, tratamientos: s.treatmentNames })),
                     message: mpAmount > 0
                         ? `Reserva guardada en el sistema (id: ${pendingId}). Decile al cliente: "¡Tu turno quedó reservado! Tocá el botón azul que apareció abajo para pagar la seña de $${mpAmount} y confirmar."`
                         : `Reserva guardada en el sistema (id: ${pendingId}). Decile al cliente: "¡Tu turno quedó reservado! Tocá el botón verde que apareció abajo para confirmarlo. No requiere pago."`,
@@ -553,23 +615,46 @@ export async function POST(req: NextRequest) {
         // cliente consulte el saldo o reserve turnos a nombre de otro clientId ajeno.
         const clientId = authed.uid;
 
-        const { messages, clientName, clientEmail, clientPhone, clientSex } = await req.json();
+        const { messages, chatId, clientName, clientEmail, clientPhone, clientSex } = await req.json();
 
         if (!process.env.GEMINI_API_KEY) {
             return NextResponse.json({ error: 'Gemini API key no configurada' }, { status: 500 });
         }
+        if (!Array.isArray(messages) || messages.length === 0) {
+            return NextResponse.json({ error: 'Mensaje vacío' }, { status: 400 });
+        }
 
         const SYSTEM_PROMPT = buildSystemPrompt(clientName || '', clientEmail || '', clientPhone || '', clientSex || '');
 
-        // Construir historial en formato Gemini — debe empezar con 'user'
-        const allHistory = (messages as any[]).slice(0, -1).map((m: any) => ({
-            role: m.role === 'user' ? 'user' : 'model',
-            parts: [{ text: m.content }],
-        }));
-        const firstUserIdx = allHistory.findIndex((m: any) => m.role === 'user');
-        const history = firstUserIdx >= 0 ? allHistory.slice(firstUserIdx) : [];
+        // ── Historial ────────────────────────────────────────────────────────
+        // Antes el historial se armaba SOLO con los textos visibles: el modelo perdía los
+        // resultados de las herramientas (seña real, horarios reales, ids) entre un mensaje y
+        // el siguiente, y terminaba inventando montos, fechas y confirmaciones. Ahora se guarda
+        // el historial completo de Gemini (con llamadas y respuestas de herramientas) en
+        // bookingChats/{chatId}, que además deja registrada TODA conversación, termine o no en
+        // reserva.
+        const validChatId = typeof chatId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(chatId) ? chatId : null;
+        const chatRef = validChatId ? adminDb.collection('bookingChats').doc(validChatId) : null;
+        const chatSnap = chatRef ? await chatRef.get() : null;
+        const stored = chatSnap?.exists ? chatSnap.data()! : null;
+        if (stored && stored.clientId !== clientId) {
+            return NextResponse.json({ error: 'Sin acceso' }, { status: 403 });
+        }
 
-        const lastUserMessage = messages[messages.length - 1].content;
+        let history: any[];
+        if (stored?.contentsJson) {
+            history = JSON.parse(stored.contentsJson);
+        } else {
+            // Primer mensaje (o cliente viejo sin chatId): reconstruir desde el texto visible
+            const allHistory = (messages as any[]).slice(0, -1).map((m: any) => ({
+                role: m.role === 'user' ? 'user' : 'model',
+                parts: [{ text: m.content }],
+            }));
+            const firstUserIdx = allHistory.findIndex((m: any) => m.role === 'user');
+            history = firstUserIdx >= 0 ? allHistory.slice(firstUserIdx) : [];
+        }
+
+        const lastUserMessage = String(messages[messages.length - 1].content || '');
 
         const chat = ai.chats.create({
             model: 'gemini-2.5-flash',
@@ -580,57 +665,108 @@ export async function POST(req: NextRequest) {
             },
         });
 
-        let response = await chat.sendMessage({ message: lastUserMessage });
-
-        // Loop de function calling hasta que Gemini dé respuesta final
-        let iterations = 0;
         let paymentUrl: string | null = null;
         let requiresPayment = true;
+        let pendingBookingId: string | null = null;
+        const toolErrors: string[] = [];
 
-        while (iterations < 5) {
-            iterations++;
-            const functionCalls = response.functionCalls;
-            if (!functionCalls || functionCalls.length === 0) break;
+        // Los datos del cliente salen de la sesión, no de lo que mande el modelo
+        const identity: Record<string, string> = { clientId };
+        if (clientName) identity.clientName = clientName;
+        if (clientEmail) identity.clientEmail = clientEmail;
+        if (clientPhone) identity.clientPhone = clientPhone;
 
-            // Ejecutar todas las herramientas solicitadas en paralelo
-            const toolResults = await Promise.all(
-                functionCalls.map(async (fc: any) => {
-                    const result = await runTool(
-                        fc.name,
-                        { ...fc.args, clientId },
-                        clientId
-                    );
-                    // Capturar paymentUrl del tool directamente, sin depender del texto de Gemini
-                    if (fc.name === 'create_pending_booking') {
+        const MAX_TOOL_ROUNDS = 8;
+        const runUntilText = async (message: any) => {
+            let response = await chat.sendMessage({ message });
+            for (let i = 0; i < MAX_TOOL_ROUNDS; i++) {
+                const functionCalls = response.functionCalls;
+                if (!functionCalls || functionCalls.length === 0) break;
+
+                const toolResults = await Promise.all(
+                    functionCalls.map(async (fc: any) => {
+                        const result = await runTool(fc.name, { ...fc.args, ...identity }, clientId);
                         try {
                             const parsed = JSON.parse(result);
-                            if (parsed.paymentUrl) paymentUrl = parsed.paymentUrl;
-                            if (parsed.requiresPayment === false) requiresPayment = false;
+                            if (parsed?.error) toolErrors.push(`${fc.name}: ${parsed.error}`);
+                            // Capturar paymentUrl del tool directamente, sin depender del texto de Gemini
+                            if (fc.name === 'create_pending_booking' && parsed.paymentUrl) {
+                                paymentUrl = parsed.paymentUrl;
+                                pendingBookingId = parsed.pendingBookingId;
+                                requiresPayment = parsed.requiresPayment !== false;
+                            }
                         } catch { /* ignorar */ }
-                    }
-                    return {
-                        functionResponse: {
-                            name: fc.name,
-                            response: { result },
-                        },
-                    };
-                })
-            );
+                        return { functionResponse: { name: fc.name, response: { result } } };
+                    })
+                );
+                response = await chat.sendMessage({ message: toolResults as any });
+            }
+            return response;
+        };
 
-            response = await chat.sendMessage({ message: toolResults as any });
+        let response = await runUntilText(lastUserMessage);
+        let text = response.text ?? '';
+
+        // ── Guardia contra confirmaciones falsas ────────────────────────────
+        // El modelo a veces le dice al cliente "listo, tu turno quedó reservado" sin haber
+        // llamado a create_pending_booking: no se guarda nada en la base. Si pasa, se le
+        // avisa al modelo y se le da una segunda oportunidad; si insiste, no se muestra ese texto.
+        const CLAIMS_BOOKED = /(qued[oó]|est[aá]|fue)\s+(reservad|confirmad|agendad|registrad)|(turno|reserva)\s+(reservad|confirmad|agendad|registrad)|te\s+(reserv[eé]|agend[eé]|confirm[eé])/i;
+        let falseConfirmation = false;
+        if (!paymentUrl && CLAIMS_BOOKED.test(text)) {
+            falseConfirmation = true;
+            console.warn('[booking/chat] Confirmación sin create_pending_booking. Texto:', text);
+            response = await runUntilText(
+                '[MENSAJE DEL SISTEMA, NO DEL CLIENTE] Le dijiste al cliente que el turno quedó reservado/confirmado, ' +
+                'pero NO llamaste a create_pending_booking: el turno NO existe en el sistema. ' +
+                'Si el cliente ya confirmó el resumen, llamá AHORA a create_pending_booking. ' +
+                'Si todavía falta algún dato o su confirmación, pedíselo sin decir que el turno está reservado.'
+            );
+            text = response.text ?? '';
+            if (!paymentUrl && CLAIMS_BOOKED.test(text)) {
+                text = 'Perdón, tuve un problema y tu turno todavía NO quedó registrado. ¿Me confirmás de nuevo el día, el horario y el tratamiento así lo reservo?';
+            }
         }
 
-        const text = response.text ?? '';
+        if (!text.trim()) {
+            text = paymentUrl
+                ? (requiresPayment
+                    ? '¡Tu turno quedó reservado! Tocá el botón azul de abajo para pagar la seña y confirmarlo.'
+                    : '¡Tu turno quedó reservado! Tocá el botón verde de abajo para confirmarlo.')
+                : 'Perdón, no pude procesar eso. ¿Me lo repetís?';
+        }
 
-        // Guardar historial del chat en el pendingBooking para auditoría del admin
-        const pendingIdFromUrl = String(paymentUrl ?? '').split('/').filter(Boolean).pop();
-        if (pendingIdFromUrl) {
-            const chatHistory = (messages as any[]).map((m: any) => ({
-                role: m.role,
-                content: m.content,
-            }));
-            adminDb.collection('pendingBookings').doc(pendingIdFromUrl)
-                .update({ chatHistory })
+        // ── Guardar la conversación ─────────────────────────────────────────
+        const displayMessages = [
+            ...(messages as any[]).map((m: any) => ({ role: m.role, content: String(m.content ?? '') })),
+            { role: 'assistant', content: text },
+        ];
+
+        if (chatRef) {
+            let contentsJson = JSON.stringify(chat.getHistory());
+            // Límite de 1 MB por documento de Firestore: si se pasa, se guarda solo el texto
+            if (contentsJson.length > 900_000) contentsJson = '';
+            try {
+                await chatRef.set({
+                    clientId,
+                    clientName: clientName || '',
+                    messages: displayMessages,
+                    contentsJson,
+                    ...(toolErrors.length ? { toolErrors: FieldValue.arrayUnion(...toolErrors) } : {}),
+                    ...(falseConfirmation ? { falseConfirmationCount: FieldValue.increment(1) } : {}),
+                    ...(pendingBookingId ? { pendingBookingIds: FieldValue.arrayUnion(pendingBookingId) } : {}),
+                    updatedAt: FieldValue.serverTimestamp(),
+                    ...(stored ? {} : { createdAt: FieldValue.serverTimestamp() }),
+                }, { merge: true });
+            } catch (e) {
+                console.error('[booking/chat] Error guardando la conversación:', e);
+            }
+        }
+
+        // Historial del chat en el pendingBooking para auditoría del admin (/reservas-online)
+        if (pendingBookingId) {
+            await adminDb.collection('pendingBookings').doc(pendingBookingId)
+                .update({ chatHistory: displayMessages, ...(validChatId ? { chatId: validChatId } : {}) })
                 .catch((e: any) => console.error('[chat] Error guardando historial:', e));
         }
 
