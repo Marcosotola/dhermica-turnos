@@ -6,6 +6,7 @@ import { createPendingBookingAdmin } from '@/lib/firebase/pendingBookingsAdmin';
 import { getAuthenticatedUser } from '@/lib/firebase/serverAuth';
 import { CANCELLATION_HOURS } from '@/lib/utils/cancellationPolicy';
 import { FieldValue } from 'firebase-admin/firestore';
+import { AUTOTURNO_ACTIVO } from '@/lib/constants/contact';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -654,6 +655,10 @@ export async function POST(req: NextRequest) {
         // El clientId siempre sale del token verificado, nunca del body — evita que un
         // cliente consulte el saldo o reserve turnos a nombre de otro clientId ajeno.
         const clientId = authed.uid;
+        // Autoturno apagado: el cliente pide el turno por WhatsApp
+        if (!AUTOTURNO_ACTIVO) {
+            return NextResponse.json({ error: 'La reserva online está desactivada. Pedí tu turno por WhatsApp.' }, { status: 403 });
+        }
 
         const { messages, chatId, clientName, clientEmail, clientPhone, clientSex } = await req.json();
 

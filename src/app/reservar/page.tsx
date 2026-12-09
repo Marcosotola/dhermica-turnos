@@ -7,6 +7,40 @@ import { useEffect, useRef, useState } from 'react';
 import { Send, Loader2, Bot, CalendarCheck } from 'lucide-react';
 import Link from 'next/link';
 import { Toaster } from 'sonner';
+import { AUTOTURNO_ACTIVO, pedirTurnoWhatsappUrl } from '@/lib/constants/contact';
+
+// Autoturno apagado: quien entra a /reservar (favorito, app instalada) ve cómo pedir el turno por WhatsApp
+function PedirTurnoPorWhatsApp() {
+    return (
+        <div className="flex items-center justify-center min-h-screen bg-gray-50 p-6 pb-24 md:pb-6">
+            <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-8 max-w-md w-full text-center">
+                <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-[#34baab]/10 flex items-center justify-center">
+                    <CalendarCheck className="w-7 h-7 text-[#34baab]" />
+                </div>
+                <h1 className="text-xl font-black text-gray-900 mb-2">Pedí tu turno por WhatsApp</h1>
+                <p className="text-gray-500 text-sm mb-6">
+                    Escribinos y coordinamos el día y horario con la profesional que mejor se adapte a tu tratamiento.
+                </p>
+                <a
+                    href={pedirTurnoWhatsappUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block w-full bg-[#25D366] hover:bg-[#1ebe5a] text-white font-bold py-3 rounded-2xl transition-colors"
+                >
+                    Escribir por WhatsApp
+                </a>
+                <Link href="/mis-turnos" className="block mt-3 text-sm font-semibold text-gray-500 hover:text-gray-700">
+                    Ver mis turnos
+                </Link>
+            </div>
+        </div>
+    );
+}
+
+export default function ReservarPage() {
+    if (!AUTOTURNO_ACTIVO) return <PedirTurnoPorWhatsApp />;
+    return <ReservarChat />;
+}
 
 interface Message {
     role: 'user' | 'assistant';
@@ -18,7 +52,7 @@ const WELCOME_MESSAGE: Message = {
     content: '¡Hola! Soy la asistente de Dhermica 😊 Estoy acá para ayudarte a reservar tu turno.\n\n¿Qué tipo de servicio buscás? Por ejemplo: depilación, facial, aparatos, corporal, manos y pies… ¡Contame y te ayudo a encontrar la opción ideal!',
 };
 
-export default function ReservarPage() {
+function ReservarChat() {
     const { user, profile, loading } = useAuth();
     const router = useRouter();
     const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);

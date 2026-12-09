@@ -6,6 +6,7 @@ import { useState, useEffect, ElementType } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, X, Home, Calendar, Truck, Users, LayoutDashboard, LogOut, BookOpen, Settings, Sparkles, Tag, ShoppingBag, Bell, Share2, MapPin, DollarSign, Zap, TrendingDown, Download, Heart, Gift, CalendarPlus, Megaphone } from 'lucide-react';
+import { AUTOTURNO_ACTIVO } from '@/lib/constants/contact';
 
 import { Button } from '../ui/Button';
 import { useAuth } from '@/lib/contexts/AuthContext';
@@ -70,7 +71,7 @@ export function TopNavbar() {
 
     const navLinks: NavLink[] = [
         { href: '/dashboard', label: 'Panel', icon: LayoutDashboard },
-        { href: '/reservar', label: 'Reservar', icon: CalendarPlus },
+        ...(AUTOTURNO_ACTIVO ? [{ href: '/reservar', label: 'Reservar', icon: CalendarPlus }] : []),
         // Admin only - in dashboard order
         ...(role === 'admin' ? [
             { href: '/turnos', label: 'Turnos', icon: Calendar },
