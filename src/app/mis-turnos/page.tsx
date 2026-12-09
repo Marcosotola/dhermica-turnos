@@ -31,6 +31,7 @@ import { getGiftCardsByRecipient } from '@/lib/firebase/giftCards';
 import { getClientLedgerSummary } from '@/lib/utils/clientLedger';
 import { ClientCancelContact } from '@/components/appointments/ClientCancelContact';
 import { CalendarPlus } from 'lucide-react';
+import { AUTOTURNO_ACTIVO, pedirTurnoWhatsappUrl } from '@/lib/constants/contact';
 
 export default function MisTurnosPage() {
     const { user, profile, loading } = useAuth();
@@ -120,9 +121,15 @@ export default function MisTurnosPage() {
                             </div>
                         </div>
                         <div className="flex items-center gap-2">
-                            <Link href="/reservar" className="flex items-center gap-2 bg-[#34baab] hover:bg-[#2aa89a] transition-colors px-4 py-2 rounded-xl text-sm font-bold shadow">
-                                <CalendarPlus className="w-4 h-4" /> Reservar
-                            </Link>
+                            {AUTOTURNO_ACTIVO ? (
+                                <Link href="/reservar" className="flex items-center gap-2 bg-[#34baab] hover:bg-[#2aa89a] transition-colors px-4 py-2 rounded-xl text-sm font-bold shadow">
+                                    <CalendarPlus className="w-4 h-4" /> Reservar
+                                </Link>
+                            ) : (
+                                <a href={pedirTurnoWhatsappUrl()} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 bg-[#34baab] hover:bg-[#2aa89a] transition-colors px-4 py-2 rounded-xl text-sm font-bold shadow">
+                                    <CalendarPlus className="w-4 h-4" /> Pedir turno
+                                </a>
+                            )}
                             <Link href="/dashboard" className="hidden md:flex items-center gap-2 bg-white/10 hover:bg-white/20 transition-colors px-4 py-2 rounded-xl text-sm font-bold">
                                 <ChevronLeft className="w-4 h-4" /> Volver
                             </Link>

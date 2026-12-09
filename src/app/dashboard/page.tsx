@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 
 import Link from 'next/link';
+import { AUTOTURNO_ACTIVO, pedirTurnoWhatsappUrl } from '@/lib/constants/contact';
 import { Appointment } from '@/lib/types/appointment';
 import { EditProfileModal } from '@/components/dashboard/EditProfileModal';
 import { Toaster, toast } from 'sonner';
@@ -189,11 +190,19 @@ export default function DashboardPage() {
                     />
 
 
-                    <Link href="/reservar" className="flex flex-col items-center justify-center bg-[#34baab] p-6 rounded-3xl shadow-sm hover:shadow-md hover:bg-[#2aa89a] transition-all group">
-                        <CalendarPlus className="w-10 h-10 text-white mb-4 group-hover:scale-110 transition-transform" />
-                        <span className="text-xl font-bold text-white text-center">Reservar Cita</span>
-                        <p className="hidden md:block text-white/80 text-sm mt-2 text-center">Reservá tu próximo turno.</p>
-                    </Link>
+                    {AUTOTURNO_ACTIVO ? (
+                        <Link href="/reservar" className="flex flex-col items-center justify-center bg-[#34baab] p-6 rounded-3xl shadow-sm hover:shadow-md hover:bg-[#2aa89a] transition-all group">
+                            <CalendarPlus className="w-10 h-10 text-white mb-4 group-hover:scale-110 transition-transform" />
+                            <span className="text-xl font-bold text-white text-center">Reservar Cita</span>
+                            <p className="hidden md:block text-white/80 text-sm mt-2 text-center">Reservá tu próximo turno.</p>
+                        </Link>
+                    ) : (
+                        <a href={pedirTurnoWhatsappUrl()} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center justify-center bg-[#34baab] p-6 rounded-3xl shadow-sm hover:shadow-md hover:bg-[#2aa89a] transition-all group">
+                            <CalendarPlus className="w-10 h-10 text-white mb-4 group-hover:scale-110 transition-transform" />
+                            <span className="text-xl font-bold text-white text-center">Pedir Turno</span>
+                            <p className="hidden md:block text-white/80 text-sm mt-2 text-center">Escribinos por WhatsApp y te damos turno.</p>
+                        </a>
+                    )}
 
                     {/* Role Based Buttons */}
                     {role === 'admin' && (

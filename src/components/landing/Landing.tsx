@@ -19,6 +19,7 @@ import { Treatment } from '@/lib/types/treatment';
 import { Product } from '@/lib/types/product';
 import { formatCurrencyWithSymbol } from '@/lib/utils/currency';
 import { TreatmentDetail } from '@/components/treatments/TreatmentDetail';
+import { AUTOTURNO_ACTIVO, pedirTurnoWhatsappUrl } from '@/lib/constants/contact';
 
 // A dónde ir después de ingresar (p. ej. "Reservar turno" → /reservar)
 const NEXT_PATH_KEY = 'dhermica-despues-de-ingresar';
@@ -102,6 +103,11 @@ export function Landing({ completeProfile = false }: { completeProfile?: boolean
 
     // La cuenta se pide recién al sacar turno
     const reserve = () => {
+        // Autoturno apagado: el turno se pide por WhatsApp, sin crear cuenta
+        if (!AUTOTURNO_ACTIVO) {
+            window.open(pedirTurnoWhatsappUrl(), '_blank', 'noopener,noreferrer');
+            return;
+        }
         setNextPath('/reservar');
         setSelectedTreatment(null);
         setAuthMode('register');
@@ -117,7 +123,7 @@ export function Landing({ completeProfile = false }: { completeProfile?: boolean
             return;
         }
         // Viene de /reservar sin sesión
-        if (new URLSearchParams(window.location.search).get('reservar') === '1') {
+        if (AUTOTURNO_ACTIVO && new URLSearchParams(window.location.search).get('reservar') === '1') {
             reserve();
         }
     }, [completeProfile]);
